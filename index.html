@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ai_Classroom｜老師公告與檔案下載</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:," />
+  <style>
+    html, body { height: 100%; }
+    .scroll-soft { scroll-behavior: smooth; }
+  </style>
+</head>
+<body class="min-h-full bg-slate-50 text-slate-800">
+  <header class="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-slate-200">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
+      <h1 class="text-2xl font-bold">⚡ Ai_Classroom</h1>
+      <div class="flex items-center gap-2">
+        <span id="authStatus" class="text-sm text-slate-500">未登入（學生模式）</span>
+        <button id="signInBtn" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-sm hover:bg-indigo-700">老師登入</button>
+        <button id="signOutBtn" class="px-3 py-1.5 rounded-xl bg-slate-200 text-slate-700 text-sm hover:bg-slate-300 hidden">登出</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-6 grid md:grid-cols-3 gap-6">
+    <section class="md:col-span-2">
+      <div class="mb-3 flex items-center justify-between">
+        <h2 class="text-xl font-semibold">📣 即時公告</h2>
+        <button id="scrollBottomBtn" class="text-sm text-indigo-700 hover:underline">捲到最新</button>
+      </div>
+      <div id="annList" class="h-[52vh] overflow-y-auto p-4 bg-white rounded-2xl shadow-sm border border-slate-200 scroll-soft"></div>
+      <div id="teacherAnnForm" class="mt-4 hidden">
+        <textarea id="annText" class="w-full p-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500" rows="3" placeholder="輸入要公告給學生的內容…（支援換行）"></textarea>
+        <div class="mt-2 flex justify-end">
+          <button id="sendAnnBtn" class="px-4 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">發佈公告</button>
+        </div>
+      </div>
+    </section>
+
+    <aside>
+      <h2 class="text-xl font-semibold mb-3">📁 課堂檔案下載</h2>
+      <div id="fileList" class="space-y-2 mb-4"></div>
+      <div id="teacherFileForm" class="p-4 bg-white rounded-2xl shadow-sm border border-slate-200 hidden">
+        <label class="block text-sm font-medium mb-2">上傳檔案（學生可下載）</label>
+        <input id="fileInput" type="file" class="block w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-xl file:border-0 file:bg-indigo-600 file:text-white hover:file:bg-indigo-700" />
+        <button id="uploadBtn" class="mt-3 w-full px-4 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700">上傳</button>
+        <p class="mt-2 text-xs text-slate-500">上傳後會自動生成公開下載連結並顯示於上方清單。</p>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="max-w-5xl mx-auto px-4 pb-12 text-center text-xs text-slate-500">
+    由老師管理的即時公告與教材分享頁面 — 部署於 GitHub Pages。
+  </footer>
+
+  <script type="module">
+    // ✅ Firebase 設定
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDNiq-53-UCDTO7rILpvq6FydktPgkXyK4",
+      authDomain: "ai-classroom-ef28b.firebaseapp.com",
+      projectId: "ai-classroom-ef28b",
+      storageBucket: "ai-classroom-ef28b.appspot.com",
+      messagingSenderId: "870321347755",
+      appId: "1:870321347755:web:b413854ca4c42f254d2bee",
+      databaseURL: "https://ai-classroom-ef28b-default-rtdb.asia-southeast1.firebasedatabase.app"
+    };
+
+    const ALLOWED_TEACHER_EMAIL = "jangsainb2@gmail.com"; // 允許的 Google 老師帳號
+
+    // ✅ 匯入 Firebase 模組
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { getDatabase, ref as dbRef, push, onChildAdded, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+    import { getStorage, ref as stRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+
+    // ✅ 初始化
+    const app = initializeApp(FIREBASE_CONFIG);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+    const storage = getStorage(app);
+
+    // ✅ DOM 參照
+    const annList = document.getElementById('annList');
+    const fileList = document.getElementById('fileList');
+    const signInBtn = document.getElementById('signInBtn');
+    const signOutBtn = document.getElementById('signOutBtn');
+    const authStatus = document.getElementById('authStatus');
+    const teacherAnnForm = document.getElementById('teacherAnnForm');
+    const teacherFileForm = document.getElementById('teacherFileForm');
+    const sendAnnBtn = document.getElementById('sendAnnBtn');
+    const annText = document.getElementById('annText');
+    const fileInput = document.getElementById('fileInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const scrollBottomBtn = document.getElementById('scrollBottomBtn');
+
+    // ✅ 工具函式
+    function fmtTime(ts) {
+      const d = new Date(ts);
+      const pad = (n)=> String(n).padStart(2,'0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    // 將位元組轉為易讀文字
+    function sizeText(bytes){
+      const kb = (bytes ?? 0) / 1024;
+      if (kb < 1024) return kb.toFixed(1) + ' KB';
+      return (kb/1024).toFixed(2) + ' MB';
+    }
+
+    function isTeacher(user) { return !!(user && user.email === ALLOWED_TEACHER_EMAIL); }
+
+    // 改為三態：未登入 / 已登入非教師 / 已登入教師
+    function toggleTeacherUI(user) {
+      const teacher = isTeacher(user);
+      const loggedIn = !!user;
+
+      teacherAnnForm.classList.toggle('hidden', !teacher);
+      teacherFileForm.classList.toggle('hidden', !teacher);
+
+      // 登入按鈕與登出按鈕
+      signInBtn.classList.toggle('hidden', loggedIn);
+      signOutBtn.classList.toggle('hidden', !loggedIn);
+
+      if (!loggedIn) {
+        authStatus.textContent = '未登入（學生模式）';
+      } else if (teacher) {
+        authStatus.textContent = `已登入老師：${user.email}`;
+      } else {
+        authStatus.textContent = `已登入：${user.email}（無教師權限）`;
+      }
+    }
+
+    // ✅ 登入事件（修正：避免重複的 try/catch 與多餘括號導致語法錯誤）
+    signInBtn.addEventListener('click', async () => {
+      try {
+        const provider = new GoogleAuthProvider();
+        await signInWithPopup(auth, provider);
+      } catch (e) {
+        console.warn('Signin error:', e);
+        const code = e?.code || '';
+        if (code.includes('popup-blocked') || code.includes('popup-closed')) {
+          alert('登入視窗被瀏覽器擋住或關閉了，請允許此網站的彈出視窗後再試一次。');
+          return;
+        }
+        if (code.includes('operation-not-supported-in-this-environment')) {
+          alert('目前在 file:// 本機檔案模式無法使用登入，請用本機伺服器開啟，例如：\n(Windows/Mac) 在資料夾內開啟命令列輸入: python -m http.server 8000\n然後用 http://localhost:8000 開啟 index.html');
+          return;
+        }
+        if (code.includes('unauthorized-domain')) {
+          alert('網域尚未加入 Firebase Authentication 的 Authorized domains。\n請到 Firebase Console → Authentication → Settings → Authorized domains 加入：\n1) localhost  2) 127.0.0.1  3) 你的 GitHub Pages 網域（yourname.github.io）');
+          return;
+        }
+        alert('登入失敗：' + (e.message || e));
+      }
+    });
+
+    signOutBtn.addEventListener('click', () => signOut(auth));
+
+    onAuthStateChanged(auth, (user) => {
+      toggleTeacherUI(user);
+    });
+
+    // ✅ 公告：讀取與新增
+    const annRef = dbRef(db, 'announcements');
+    onChildAdded(annRef, (snap) => {
+      const item = snap.val();
+      const row = document.createElement('div');
+      row.className = 'mb-3 p-3 rounded-xl border border-slate-200 bg-white shadow-sm';
+      row.innerHTML = `
+        <div class="text-sm text-slate-500">${item.author || '老師'} · ${item.time ? fmtTime(item.time) : ''}</div>
+        <div class="mt-1 whitespace-pre-wrap leading-relaxed">${(item.text || '').replace(/</g,'&lt;')}</div>
+      `;
+      annList.appendChild(row);
+      annList.scrollTop = annList.scrollHeight;
+    });
+
+    sendAnnBtn?.addEventListener('click', async () => {
+      const text = annText.value.trim();
+      if (!text) return;
+      const user = auth.currentUser;
+      if (!isTeacher(user)) return alert('僅老師可發佈');
+      await push(annRef, {
+        text,
+        author: user.displayName || user.email || '老師',
+        time: Date.now(),
+        _svr: serverTimestamp()
+      });
+      annText.value = '';
+    });
+
+    // ✅ 檔案：讀取與上傳
+    const filesRef = dbRef(db, 'files');
+    onChildAdded(filesRef, (snap) => {
+      const f = snap.val();
+      const a = document.createElement('a');
+      a.href = f.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.className = 'block p-3 rounded-xl border border-slate-200 bg-white shadow-sm hover:bg-slate-50';
+      a.innerHTML = `
+        <div class="font-medium">${f.name}</div>
+        <div class="text-xs text-slate-500">${fmtTime(f.uploadedAt)} · ${sizeText(f.size)}</div>
+      `;
+      fileList.prepend(a);
+    });
+
+    uploadBtn?.addEventListener('click', async () => {
+      const user = auth.currentUser;
+      if (!isTeacher(user)) return alert('僅老師可上傳');
+      const file = fileInput.files?.[0];
+      if (!file) return alert('請先選擇檔案');
+      uploadBtn.disabled = true; uploadBtn.textContent = '上傳中…';
+      try {
+        const path = `shared/${Date.now()}_${file.name}`;
+        const ref = stRef(storage, path);
+        await uploadBytes(ref, file);
+        const url = await getDownloadURL(ref);
+        await push(filesRef, { name: file.name, url, size: file.size, uploadedAt: Date.now(), by: user.email });
+        fileInput.value = '';
+        alert('上傳完成！');
+      } catch (e) {
+        alert('上傳失敗：' + e.message);
+      } finally {
+        uploadBtn.disabled = false; uploadBtn.textContent = '上傳';
+      }
+    });
+
+    // ✅ 其他 UI
+    scrollBottomBtn.addEventListener('click', ()=>{
+      annList.scrollTop = annList.scrollHeight;
+    });
+  </script>
+</body>
+</html>
