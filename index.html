@@ -3,13 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ai_Classroom｜老師公告與檔案下載</title>
+  <title>Ai_Classroom｜老師公告與學生留言</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <meta name="color-scheme" content="light dark" />
   <link rel="icon" href="data:," />
   <style>
     html, body { height: 100%; }
     .scroll-soft { scroll-behavior: smooth; }
+    /* pretty toggle */
+    .switch { position: relative; display:inline-block; width:48px; height:28px; }
+    .switch input { opacity:0; width:0; height:0; }
+    .slider { position:absolute; cursor:pointer; top:0; left:0; right:0; bottom:0; background:#cbd5e1; transition:.2s; border-radius:9999px; }
+    .slider:before { position:absolute; content:""; height:22px; width:22px; left:3px; bottom:3px; background:white; transition:.2s; border-radius:9999px; box-shadow:0 1px 2px rgba(0,0,0,.15); }
+    input:checked + .slider { background:#4f46e5; }
+    input:checked + .slider:before { transform: translateX(20px); }
   </style>
 </head>
 <body class="min-h-full bg-slate-50 text-slate-800">
@@ -25,6 +32,7 @@
   </header>
 
   <main class="max-w-5xl mx-auto px-4 py-6 grid md:grid-cols-3 gap-6">
+    <!-- 公告區：保留原樣，仍僅老師可發佈 -->
     <section class="md:col-span-2">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-xl font-semibold">📣 即時公告</h2>
@@ -39,20 +47,45 @@
       </div>
     </section>
 
+    <!-- 右側欄：用原『檔案下載區』位置改成『學生留言區 + 老師控管』 -->
     <aside>
-      <h2 class="text-xl font-semibold mb-3">📁 課堂檔案下載</h2>
-      <div id="fileList" class="space-y-2 mb-4"></div>
-      <div id="teacherFileForm" class="p-4 bg-white rounded-2xl shadow-sm border border-slate-200 hidden">
-        <label class="block text-sm font-medium mb-2">上傳檔案（學生可下載）</label>
-        <input id="fileInput" type="file" class="block w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-xl file:border-0 file:bg-indigo-600 file:text-white hover:file:bg-indigo-700" />
-        <button id="uploadBtn" class="mt-3 w-full px-4 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700">上傳</button>
-        <p class="mt-2 text-xs text-slate-500">上傳後會自動生成公開下載連結並顯示於上方清單。</p>
+      <h2 class="text-xl font-semibold mb-3">💬 學生留言</h2>
+
+      <!-- 學生端留言表單（不需登入即可留言；若老師關閉則顯示停用提示） -->
+      <div id="studentFormBox" class="p-4 bg-white rounded-2xl shadow-sm border border-slate-200">
+        <div id="studentClosedNote" class="hidden text-sm text-slate-500">
+          老師目前關閉學生留言功能（預設為關閉）。
+        </div>
+        <div id="studentForm" class="space-y-2">
+          <input id="stuName" class="w-full p-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="暱稱" />
+          <textarea id="stuMsg" class="w-full p-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500" rows="3" placeholder="留言區"></textarea>
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-slate-500">留言僅老師可見，不會公開。</span>
+            <button id="sendStuMsgBtn" class="px-4 py-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">送出</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 老師專區：留言檢視 + 開關（僅老師登入可見） -->
+      <div id="teacherPanel" class="mt-4 p-4 bg-white rounded-2xl shadow-sm border border-slate-200 hidden">
+        <div class="flex items-center justify-between">
+          <div class="font-medium">學生留言控管</div>
+          <label class="switch">
+            <input id="toggleStuOn" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <p class="mt-1 text-xs text-slate-500">切換開關以開啟/關閉學生留言功能。</p>
+        <div class="mt-3">
+          <div class="text-sm font-medium mb-2">最新留言（僅老師可見）</div>
+          <div id="stuMsgList" class="space-y-2 max-h-[40vh] overflow-y-auto"></div>
+        </div>
       </div>
     </aside>
   </main>
 
   <footer class="max-w-5xl mx-auto px-4 pb-12 text-center text-xs text-slate-500">
-    由老師管理的即時公告與教材分享頁面 — 部署於 GitHub Pages。
+    由老師管理的即時公告與學生留言頁面 — 部署於 GitHub Pages。
   </footer>
 
   <script type="module">
@@ -69,31 +102,38 @@
 
     const ALLOWED_TEACHER_EMAIL = "jangsainb2@gmail.com"; // 允許的 Google 老師帳號
 
-    // ✅ 匯入 Firebase 模組
+    // ✅ 匯入 Firebase 模組（移除 Storage 相關）
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-    import { getDatabase, ref as dbRef, push, onChildAdded, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
-    import { getStorage, ref as stRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+    import { getDatabase, ref as dbRef, push, onChildAdded, onValue, set, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
     // ✅ 初始化
     const app = initializeApp(FIREBASE_CONFIG);
     const auth = getAuth(app);
     const db = getDatabase(app);
-    const storage = getStorage(app);
 
     // ✅ DOM 參照
     const annList = document.getElementById('annList');
-    const fileList = document.getElementById('fileList');
     const signInBtn = document.getElementById('signInBtn');
     const signOutBtn = document.getElementById('signOutBtn');
     const authStatus = document.getElementById('authStatus');
     const teacherAnnForm = document.getElementById('teacherAnnForm');
-    const teacherFileForm = document.getElementById('teacherFileForm');
     const sendAnnBtn = document.getElementById('sendAnnBtn');
     const annText = document.getElementById('annText');
-    const fileInput = document.getElementById('fileInput');
-    const uploadBtn = document.getElementById('uploadBtn');
     const scrollBottomBtn = document.getElementById('scrollBottomBtn');
+
+    // 學生留言相關 DOM
+    const studentFormBox = document.getElementById('studentFormBox');
+    const studentClosedNote = document.getElementById('studentClosedNote');
+    const studentForm = document.getElementById('studentForm');
+    const stuName = document.getElementById('stuName');
+    const stuMsg = document.getElementById('stuMsg');
+    const sendStuMsgBtn = document.getElementById('sendStuMsgBtn');
+
+    // 老師控管 DOM
+    const teacherPanel = document.getElementById('teacherPanel');
+    const toggleStuOn = document.getElementById('toggleStuOn');
+    const stuMsgList = document.getElementById('stuMsgList');
 
     // ✅ 工具函式
     function fmtTime(ts) {
@@ -102,22 +142,22 @@
       return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
-    // 將位元組轉為易讀文字
-    function sizeText(bytes){
-      const kb = (bytes ?? 0) / 1024;
-      if (kb < 1024) return kb.toFixed(1) + ' KB';
-      return (kb/1024).toFixed(2) + ' MB';
-    }
-
     function isTeacher(user) { return !!(user && user.email === ALLOWED_TEACHER_EMAIL); }
 
-    // 改為三態：未登入 / 已登入非教師 / 已登入教師
+    // 匿名裝置 ID（本機保存）
+    function getClientId(){
+      const k = 'ac_client_id';
+      let id = localStorage.getItem(k);
+      if(!id){ id = 'anon_' + Math.random().toString(36).slice(2); localStorage.setItem(k, id); }
+      return id;
+    }
+
+    // ✅ 三態：未登入 / 已登入非教師 / 已登入教師
     function toggleTeacherUI(user) {
       const teacher = isTeacher(user);
       const loggedIn = !!user;
 
       teacherAnnForm.classList.toggle('hidden', !teacher);
-      teacherFileForm.classList.toggle('hidden', !teacher);
 
       // 登入按鈕與登出按鈕
       signInBtn.classList.toggle('hidden', loggedIn);
@@ -130,9 +170,12 @@
       } else {
         authStatus.textContent = `已登入：${user.email}（無教師權限）`;
       }
+
+      // 老師留言檢視面板
+      teacherPanel.classList.toggle('hidden', !teacher);
     }
 
-    // ✅ 登入事件（修正：避免重複的 try/catch 與多餘括號導致語法錯誤）
+    // ✅ 登入/登出
     signInBtn.addEventListener('click', async () => {
       try {
         const provider = new GoogleAuthProvider();
@@ -160,6 +203,13 @@
 
     onAuthStateChanged(auth, (user) => {
       toggleTeacherUI(user);
+      // 老師登入時才載入學生留言清單
+      if (isTeacher(user)) {
+        subscribeStudentMessages();
+      } else {
+        // 不是老師就清空，避免快閃殘留
+        stuMsgList.innerHTML = '';
+      }
     });
 
     // ✅ 公告：讀取與新增
@@ -190,47 +240,82 @@
       annText.value = '';
     });
 
-    // ✅ 檔案：讀取與上傳
-    const filesRef = dbRef(db, 'files');
-    onChildAdded(filesRef, (snap) => {
-      const f = snap.val();
-      const a = document.createElement('a');
-      a.href = f.url;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.className = 'block p-3 rounded-xl border border-slate-200 bg-white shadow-sm hover:bg-slate-50';
-      a.innerHTML = `
-        <div class="font-medium">${f.name}</div>
-        <div class="text-xs text-slate-500">${fmtTime(f.uploadedAt)} · ${sizeText(f.size)}</div>
-      `;
-      fileList.prepend(a);
+    // ✅ 學生留言：開關設定（預設關閉）
+    const settingsRef = dbRef(db, 'settings/allowStudentMessages');
+
+    // UI 同步設定
+    onValue(settingsRef, (snap) => {
+      const on = !!snap.val();
+      // 學生表單顯示/關閉訊息
+      studentForm.classList.toggle('hidden', !on);
+      studentClosedNote.classList.toggle('hidden', on);
+      // 老師開關狀態
+      toggleStuOn.checked = on;
     });
 
-    uploadBtn?.addEventListener('click', async () => {
+    // 老師切換
+    toggleStuOn.addEventListener('change', async () => {
       const user = auth.currentUser;
-      if (!isTeacher(user)) return alert('僅老師可上傳');
-      const file = fileInput.files?.[0];
-      if (!file) return alert('請先選擇檔案');
-      uploadBtn.disabled = true; uploadBtn.textContent = '上傳中…';
+      if (!isTeacher(user)) { toggleStuOn.checked = !toggleStuOn.checked; return; }
+      await set(settingsRef, !!toggleStuOn.checked);
+    });
+
+    // ✅ 學生留言：送出（匿名可用）
+    const stuRef = dbRef(db, 'studentMessages');
+
+    sendStuMsgBtn?.addEventListener('click', async () => {
+      const text = (stuMsg.value || '').trim();
+      if (!text) return alert('請輸入留言內容');
+
+      // 送出前確認是否開啟
+      let allowedNow = false;
+      await new Promise((resolve) => {
+        onValue(settingsRef, (s) => { allowedNow = !!s.val(); resolve(); }, { onlyOnce: true });
+      });
+      if (!allowedNow) {
+        return alert('目前老師關閉留言功能，稍後再試唷');
+      }
+
+      const payload = {
+        text,
+        name: (stuName.value || '').trim() || '匿名',
+        clientId: getClientId(),
+        userAgent: navigator.userAgent.slice(0,160),
+        time: Date.now(),
+        _svr: serverTimestamp()
+      };
       try {
-        const path = `shared/${Date.now()}_${file.name}`;
-        const ref = stRef(storage, path);
-        await uploadBytes(ref, file);
-        const url = await getDownloadURL(ref);
-        await push(filesRef, { name: file.name, url, size: file.size, uploadedAt: Date.now(), by: user.email });
-        fileInput.value = '';
-        alert('上傳完成！');
+        await push(stuRef, payload);
+        stuMsg.value = '';
+        alert('已送出！這則留言只有老師看得到');
       } catch (e) {
-        alert('上傳失敗：' + e.message);
-      } finally {
-        uploadBtn.disabled = false; uploadBtn.textContent = '上傳';
+        alert('送出失敗：' + (e?.message || e));
       }
     });
+
+    // ✅ 老師端：訂閱學生留言
+    let subscribedStu = false;
+    function subscribeStudentMessages(){
+      if (subscribedStu) return; // 僅掛一次
+      subscribedStu = true;
+      onChildAdded(stuRef, (snap) => {
+        const m = snap.val();
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50';
+        row.innerHTML = `
+          <div class="text-xs text-slate-500">${m.name || '匿名'} · ${m.time ? fmtTime(m.time) : ''}</div>
+          <div class="mt-1 whitespace-pre-wrap">${(m.text || '').replace(/</g,'&lt;')}</div>
+        `;
+        stuMsgList.prepend(row);
+      });
+    }
 
     // ✅ 其他 UI
     scrollBottomBtn.addEventListener('click', ()=>{
       annList.scrollTop = annList.scrollHeight;
     });
+
   </script>
 </body>
 </html>
+
